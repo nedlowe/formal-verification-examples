@@ -1,0 +1,11 @@
+-- Rattle generates machine-code proof obligations from src/lib.rt.
+-- First try the standard core rules and the separately checked model laws.
+-- The full Rattle gate, not merely this file's presence, determines success.
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.securities_match.specs use
+    fill-le-demand, fill-le-qty, model-conservation, model-limit,
+    model-price, model-time, model-maximal
+
+pub ruleset default_tactic = (
+    auto, fill-le-demand, fill-le-qty, model-conservation, model-limit,
+    model-price, model-time, model-maximal)

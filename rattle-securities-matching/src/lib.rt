@@ -1,0 +1,68 @@
+// One incoming buy limit order against two resting asks.
+// Prices are ticks; quantities and sequence numbers are nonnegative u64s.
+#![targets("x86_64-linux")]
+
+#[total]
+fn first_is_a(pa: u64, sa: u64, pb: u64, sb: u64) -> bool
+    ensures { result ≡ specs.first_is_a pa sa pb sb }
+{
+    if pa < pb {
+        return true;
+    }
+    if pb < pa {
+        return false;
+    }
+    sa <= sb
+}
+
+#[total]
+fn fill(price: u64, limit: u64, qty: u64, demand: u64) -> u64
+    ensures model { result ≡ specs.fill price limit qty demand }
+    ensures demand_bound { result ≤ demand }
+    ensures supply_bound { result ≤ qty }
+{
+    if price > limit {
+        return 0;
+    }
+    if demand <= qty {
+        return demand;
+    }
+    qty
+}
+
+// Stable output: (fill against A, fill against B, unfilled buy quantity).
+// This is a pure kernel. Apply its fills to the book only after it returns.
+#[total]
+pub fn match_order(
+    pa: u64, sa: u64, qa: u64,
+    pb: u64, sb: u64, qb: u64,
+    limit: u64, demand: u64,
+) -> (u64, u64, u64)
+    ensures model_a { result.0 ≡ specs.fill_a pa sa qa pb sb qb limit demand }
+    ensures model_b { result.1 ≡ specs.fill_b pa sa qa pb sb qb limit demand }
+    ensures model_remaining { result.2 ≡ specs.remaining pa sa qa pb sb qb limit demand }
+    ensures conservation { specs.conservation qa qb demand result.0 result.1 result.2 }
+    ensures respects_limit_price { specs.respects_limit_price pa pb limit result.0 result.1 }
+    ensures price_priority { specs.price_priority pa pb qa qb result.0 result.1 }
+    ensures time_priority { specs.time_priority pa pb sa sb qa qb result.0 result.1 }
+    ensures maximal_execution { specs.maximal_execution pa pb limit qa qb result.0 result.1 result.2 }
+{
+    if first_is_a(pa, sa, pb, sb) {
+        let fa = fill(pa, limit, qa, demand);
+        let fb = fill(pb, limit, qb, demand - fa);
+        return (fa, fb, demand - fa - fb);
+    }
+
+    let fb = fill(pb, limit, qb, demand);
+    let fa = fill(pa, limit, qa, demand - fb);
+    (fa, fb, demand - fa - fb)
+}
+
+// A caller must show that its fill does not exceed the resting quantity.
+#[total]
+pub fn apply_fill(qty: u64, executed: u64) -> u64
+    requires { executed ≤ qty }
+    ensures { result + executed ≡ qty }
+{
+    qty - executed
+}

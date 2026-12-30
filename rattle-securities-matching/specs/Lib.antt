@@ -1,0 +1,100 @@
+-- Business rules are propositions over mathematical natural numbers.
+-- All units are integer ticks or whole shares. No machine-word wraparound.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.Bool use leb, ltb
+from std.Bool use Bool, cond, false, true
+from std.Path use ◌≡◌
+
+-- A and B are stable ask slots, not sorted positions.
+-- fa/fb are shares executed against each slot; r is unfilled buy demand.
+abbrev pub conservation : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+conservation qa qb demand fa fb r =
+    (fa ≤ qa) × (fb ≤ qb) × (fa + fb + r ≡ demand)
+
+abbrev pub respects_limit_price : ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+respects_limit_price pa pb limit fa fb =
+    (0 < fa → pa ≤ limit) × (0 < fb → pb ≤ limit)
+
+abbrev pub price_priority : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+price_priority pa pb qa qb fa fb =
+    (pa < pb → 0 < fb → fa ≡ qa) ×
+    (pb < pa → 0 < fa → fb ≡ qb)
+
+-- An older order has a smaller exchange-assigned sequence number.
+-- If both price and sequence are identical, A wins the deterministic tie.
+abbrev pub time_priority : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+time_priority pa pb sa sb qa qb fa fb =
+    (pa ≡ pb → sa ≤ sb → 0 < fb → fa ≡ qa) ×
+    (pa ≡ pb → sb < sa → 0 < fa → fb ≡ qb)
+
+abbrev pub maximal_execution : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+maximal_execution pa pb limit qa qb fa fb r =
+    (0 < r → pa ≤ limit → fa ≡ qa) ×
+    (0 < r → pb ≤ limit → fb ≡ qb)
+
+-- A small executable mathematical model, independent of machine arithmetic.
+abbrev pub first_is_a : ℕ → ℕ → ℕ → ℕ → Bool
+first_is_a pa sa pb sb = cond (ltb pa pb) true (cond (ltb pb pa) false (leb sa sb))
+
+abbrev pub fill : ℕ → ℕ → ℕ → ℕ → ℕ
+fill price limit qty demand = cond (leb price limit) (cond (leb demand qty) demand qty) 0
+
+abbrev pub fill_a : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+fill_a pa sa qa pb sb qb limit demand =
+    cond (first_is_a pa sa pb sb)
+        (fill pa limit qa demand)
+        (fill pa limit qa (demand - fill pb limit qb demand))
+
+abbrev pub fill_b : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+fill_b pa sa qa pb sb qb limit demand =
+    cond (first_is_a pa sa pb sb)
+        (fill pb limit qb (demand - fill pa limit qa demand))
+        (fill pb limit qb demand)
+
+abbrev pub remaining : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+remaining pa sa qa pb sb qb limit demand =
+    demand - fill_a pa sa qa pb sb qb limit demand - fill_b pa sa qa pb sb qb limit demand
+
+-- Theorems about the model. These are proof terms, not runtime checks.
+-- Rattle's default tactic may use them after proving its results equal the model.
+pub fill-le-demand : (p l q d : ℕ) → fill p l q d ≤ d
+fill-le-demand p l q d = grind_qf
+
+pub fill-le-qty : (p l q d : ℕ) → fill p l q d ≤ q
+fill-le-qty p l q d = grind_qf
+
+pub model-conservation : (pa sa qa pb sb qb limit demand : ℕ) →
+    conservation qa qb demand
+        (fill_a pa sa qa pb sb qb limit demand)
+        (fill_b pa sa qa pb sb qb limit demand)
+        (remaining pa sa qa pb sb qb limit demand)
+model-conservation pa sa qa pb sb qb limit demand = (grind_qf, grind_qf, grind_qf)
+
+pub model-limit : (pa sa qa pb sb qb limit demand : ℕ) →
+    respects_limit_price pa pb limit
+        (fill_a pa sa qa pb sb qb limit demand)
+        (fill_b pa sa qa pb sb qb limit demand)
+model-limit pa sa qa pb sb qb limit demand =
+    (λ traded. grind_qf, λ traded. grind_qf)
+
+pub model-price : (pa sa qa pb sb qb limit demand : ℕ) →
+    price_priority pa pb qa qb
+        (fill_a pa sa qa pb sb qb limit demand)
+        (fill_b pa sa qa pb sb qb limit demand)
+model-price pa sa qa pb sb qb limit demand =
+    (λ cheaper traded. grind_qf, λ cheaper traded. grind_qf)
+
+pub model-time : (pa sa qa pb sb qb limit demand : ℕ) →
+    time_priority pa pb sa sb qa qb
+        (fill_a pa sa qa pb sb qb limit demand)
+        (fill_b pa sa qa pb sb qb limit demand)
+model-time pa sa qa pb sb qb limit demand =
+    (λ same older traded. grind_qf, λ same older traded. grind_qf)
+
+pub model-maximal : (pa sa qa pb sb qb limit demand : ℕ) →
+    maximal_execution pa pb limit qa qb
+        (fill_a pa sa qa pb sb qb limit demand)
+        (fill_b pa sa qa pb sb qb limit demand)
+        (remaining pa sa qa pb sb qb limit demand)
+model-maximal pa sa qa pb sb qb limit demand =
+    (λ unfilled eligible. grind_qf, λ unfilled eligible. grind_qf)

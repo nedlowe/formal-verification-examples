@@ -5,6 +5,7 @@ Small, runnable proofs of concept of formal verification applied to real busines
 | Example | Language | What is proven |
 |---|---|---|
 | [`bend-payment-allocation`](bend-payment-allocation) | [Bend 2](https://github.com/bendlang/bend) | A pro-rata money split never loses or invents a cent, and keeps every share within a cent of exact. Edits that break either rule are blocked at commit. Includes a [tutorial](bend-payment-allocation/TUTORIAL.md) on Bend and the proofs. |
+| [`rattle-securities-matching`](rattle-securities-matching) | [Rattle + AnTT](https://github.com/anthropics/rattle) | Two-slot price-time matching: independent business predicates, a mathematical model with proof terms, and Rattle contracts. [Walkthrough](rattle-securities-matching/TUTORIAL.md). Full Rattle proof gate not yet confirmed. |
 
 ## Adding an example
 

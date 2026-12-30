@@ -1,0 +1,39 @@
+name: rattle-securities-matching
+
+on:
+  push:
+    paths:
+      - 'rattle-securities-matching/**'
+      - '.github/workflows/rattle-securities-matching.yml'
+  pull_request:
+    paths:
+      - 'rattle-securities-matching/**'
+      - '.github/workflows/rattle-securities-matching.yml'
+  workflow_dispatch:
+
+jobs:
+  model-and-behaviour:
+    name: AnTT mathematical proof and implementation smoke tests (not full Rattle verification)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: rattle-securities-matching
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch the pinned upstream sources
+        run: |
+          git init -q "$RUNNER_TEMP/rattle"
+          git -C "$RUNNER_TEMP/rattle" remote add origin https://github.com/anthropics/rattle.git
+          git -C "$RUNNER_TEMP/rattle" fetch -q --depth 1 origin "$(cat RATTLE_COMMIT)"
+          git -C "$RUNNER_TEMP/rattle" checkout -q --detach FETCH_HEAD
+          echo "RATTLE_REPO=$RUNNER_TEMP/rattle" >> "$GITHUB_ENV"
+      - name: Build AnTT
+        run: |
+          cd "$RATTLE_REPO/antt"
+          cargo build --release --locked -p antt
+      - name: Check mathematical proofs and implementation behaviour
+        run: |
+          rustup toolchain install nightly-2026-08-15 --profile minimal
+          RUSTUP_TOOLCHAIN=nightly-2026-08-15 ./check.sh --model-only
