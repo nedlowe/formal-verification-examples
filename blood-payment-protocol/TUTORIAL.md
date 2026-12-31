@@ -340,3 +340,35 @@ extend the model and establish that the implementation conforms to it.
 
 The key distinction is between proving every path through the **specified
 model** and proving the entire deployed system. Blood gives us the former.
+
+## 12. How does this compare with Temporal?
+
+[Temporal](https://temporal.io/) and Blood are complementary: Temporal
+provides durable workflow execution, while Blood checks the correctness of
+a protocol model.
+
+In Temporal, the payment capture would be an Activity. If a worker
+successfully charges the customer but crashes before reporting completion to
+Temporal, the Activity may be retried. Temporal's event history preserves
+the workflow's recorded progress, but it cannot undo an external side effect
+or guarantee that an external service processes a charge exactly once.
+
+The Activity must therefore reuse a stable idempotency key, and the payment
+provider must enforce it. This is precisely the failure mode explored in
+this tutorial. See Temporal's [Activity Definition: Idempotency](https://docs.temporal.io/activity-definition#idempotency).
+
+| | Temporal | Blood |
+|---|---|---|
+| Purpose | Durable workflow execution | Formal verification of a protocol model |
+| When | Production runtime | Development / CI |
+| Failed request | Retries according to its retry policy | Explores the possible consequences of a retry |
+| Incorrect business logic | Can execute it reliably, even if it is wrong | Can produce a counterexample to a specified invariant |
+| State exploration | Replays recorded execution history to recover workflow state | Exhaustively explores reachable states of the finite model |
+
+You could verify the payment protocol in Blood and implement its orchestration
+in Temporal. The remaining engineering task is ensuring that the real
+implementation conforms to the verified model, including the assumptions
+about durable, atomic provider-side deduplication.
+
+**Temporal helps execute the workflow reliably; Blood helps establish whether
+the workflow's modeled behaviour is correct.**
