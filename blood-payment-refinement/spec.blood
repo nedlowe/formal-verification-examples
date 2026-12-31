@@ -1,0 +1,135 @@
+namespace blood_payment_refinement
+
+// The finite domain: one authorization, 3 minor currency units, four
+// operation keys (two per operation kind) and amounts 0 through 4.
+pub const AUTHORIZED: u8 = 3
+
+@derive(Copy, Eq, Ord, Hash)
+pub enum Kind { Capture, Refund }
+
+@derive(Copy, Eq, Ord, Hash)
+pub enum Key { A, B }
+
+@derive(Copy, Eq, Ord, Hash)
+pub struct Request {
+    pub kind: Kind,
+    pub key: Key,
+    pub amount: u8,
+}
+
+@derive(Copy, Eq, Ord, Hash)
+pub enum Reply {
+    Accepted { amount: u8 },
+    InvalidAmount,
+    KeyConflict,
+    ExceedsAvailable,
+}
+
+// Accepted operation records are immutable: 0 means the key is unused.
+// The totals are redundant on purpose so that the implementation's actual
+// cached totals, not recomputed substitutes, are compared to the specification.
+@derive(Copy, Eq, Ord, Hash)
+pub struct State {
+    pub capture_a: u8,
+    pub capture_b: u8,
+    pub refund_a: u8,
+    pub refund_b: u8,
+    pub captured: u8,
+    pub refunded: u8,
+    pub outstanding: i16,
+}
+
+pub fn spec_initial() -> State {
+    State { capture_a: 0, capture_b: 0, refund_a: 0, refund_b: 0,
+            captured: 0, refunded: 0, outstanding: 0 }
+}
+
+// Independent mathematical specification: the accepted-key records are
+// the authority; cached totals are NOT inputs to the business decision.
+pub fn spec_reply(s: State, r: Request) -> Reply {
+    let recorded = match (r.kind, r.key) {
+        (Kind.Capture, Key.A) => s.capture_a,
+        (Kind.Capture, Key.B) => s.capture_b,
+        (Kind.Refund, Key.A) => s.refund_a,
+        (Kind.Refund, Key.B) => s.refund_b,
+    }
+    if recorded != 0 {
+        if recorded == r.amount { return .Accepted { amount: recorded } }
+        return .KeyConflict
+    }
+    if r.amount == 0 { return .InvalidAmount }
+
+    // Widen before adding; the spec does not use a potentially wrapping u8 sum.
+    let c = s.capture_a.to_u16() + s.capture_b.to_u16()
+    let f = s.refund_a.to_u16() + s.refund_b.to_u16()
+    let n = r.amount.to_u16()
+    let permitted = match r.kind {
+        .Capture => c + n <= AUTHORIZED.to_u16(),
+        .Refund => f + n <= c,
+    }
+    if permitted { .Accepted { amount: r.amount } } else { .ExceedsAvailable }
+}
+
+pub fn spec_step(s: State, r: Request) -> State {
+    let next = s
+    if spec_reply(s, r) is .Accepted { .. } {
+        match (r.kind, r.key) {
+            (Kind.Capture, Key.A) => next.capture_a = r.amount,
+            (Kind.Capture, Key.B) => next.capture_b = r.amount,
+            (Kind.Refund, Key.A) => next.refund_a = r.amount,
+            (Kind.Refund, Key.B) => next.refund_b = r.amount,
+        }
+    }
+    // Recompute all totals from the authoritative immutable records.
+    next.captured = next.capture_a + next.capture_b
+    next.refunded = next.refund_a + next.refund_b
+    next.outstanding = next.captured.to_i16() - next.refunded.to_i16()
+    next
+}
+
+@derive(Copy)
+pub struct PaymentSpec {}
+
+impl verify.Model<State, Request> for PaymentSpec {
+    fn init(_m: Self, mut out: Vec<State>) { out.push(spec_initial()) }
+
+    // Include invalid operations too: business rejections are normal replies
+    // with unchanged state, not absent actions in the model.
+    fn actions(_m: Self, _s: State, mut out: Vec<Request>) {
+        for kind in [Kind.Capture, Kind.Refund] {
+            for key in [Key.A, Key.B] {
+                for amount in [0u8, 1u8, 2u8, 3u8, 4u8] {
+                    out.push(Request { kind, key, amount })
+                }
+            }
+        }
+    }
+
+    fn step(_m: Self, s: State, r: Request) -> Option<State> {
+        .Some(spec_step(s, r))
+    }
+
+    fn check(_m: Self, s: State, mut broken: Vec<verify.FailureId>) {
+        if s.captured > AUTHORIZED {
+            broken.push(verify.FailureId.invariant("payment", .Custom("over-capture")))
+        }
+        if s.refunded > s.captured {
+            broken.push(verify.FailureId.invariant("payment", .Custom("over-refund")))
+        }
+        if s.outstanding < 0 || s.outstanding != s.captured.to_i16() - s.refunded.to_i16() {
+            broken.push(verify.FailureId.invariant("payment", .Custom("balance-drift")))
+        }
+        if s.captured.to_u16() != s.capture_a.to_u16() + s.capture_b.to_u16() ||
+           s.refunded.to_u16() != s.refund_a.to_u16() + s.refund_b.to_u16() {
+            broken.push(verify.FailureId.invariant("payment", .Custom("record-drift")))
+        }
+    }
+}
+
+impl verify.Named<Request> for PaymentSpec {
+    fn action_name(_m: Self, r: Request) -> str {
+        let kind = if r.kind == Kind.Capture { "Capture" } else { "Refund" }
+        let key = if r.key == Key.A { "A" } else { "B" }
+        "$kind $key ${r.amount}"
+    }
+}

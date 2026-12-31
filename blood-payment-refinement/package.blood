@@ -1,0 +1,7 @@
+Package {
+    name: "blood_payment_refinement"
+    version: "0.1.0"
+    entry: "blood_payment_refinement.main"
+    deps: [Dep { name: "verify", source: .Blood }]
+    toolchain: "0.0.28"
+}

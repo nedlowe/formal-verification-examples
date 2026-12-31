@@ -372,3 +372,11 @@ about durable, atomic provider-side deduplication.
 
 **Temporal helps execute the workflow reliably; Blood helps establish whether
 the workflow's modeled behaviour is correct.**
+
+## 13. Continue to Part 2
+
+[Payment capture and refund correctness](../blood-payment-refinement/TUTORIAL.md)
+extends these idempotency rules with partial captures and refunds. It separates
+the mathematical reference specification from the incremental processor and
+uses Blood refinement to prove that the implementation matches both state
+transitions and responses.

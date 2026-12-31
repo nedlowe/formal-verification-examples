@@ -1,0 +1,107 @@
+namespace blood_payment_refinement
+
+// Implementation: incremental counters plus per-key receipts.
+// None of the spec's decision/transition functions are called here.
+@derive(Copy, Eq, Ord, Hash)
+pub struct Ledger {
+    pub capture_a: u8,
+    pub capture_b: u8,
+    pub refund_a: u8,
+    pub refund_b: u8,
+    pub captured: u8,
+    pub refunded: u8,
+    pub balance: i16,
+}
+
+@derive(Copy, Eq)
+pub enum Mutation { None, DoubleRefund, FalseSuccess }
+
+pub fn empty_ledger() -> Ledger {
+    Ledger { capture_a: 0, capture_b: 0, refund_a: 0, refund_b: 0,
+             captured: 0, refunded: 0, balance: 0 }
+}
+
+pub fn process(mut ledger: Ledger, r: Request, mutation: Mutation) -> Reply {
+    if r.kind == Kind.Capture {
+        let existing = if r.key == Key.A { ledger.capture_a } else { ledger.capture_b }
+        if existing != 0 {
+            if existing == r.amount { return .Accepted { amount: existing } }
+            return .KeyConflict
+        }
+        if r.amount == 0 { return .InvalidAmount }
+        if r.amount > AUTHORIZED - ledger.captured {
+            if mutation == Mutation.FalseSuccess { return .Accepted { amount: r.amount } }
+            return .ExceedsAvailable
+        }
+        if r.key == Key.A { ledger.capture_a = r.amount }
+        else { ledger.capture_b = r.amount }
+        ledger.captured += r.amount
+        ledger.balance += r.amount.to_i16()
+        return .Accepted { amount: r.amount }
+    }
+    let existing = if r.key == Key.A { ledger.refund_a } else { ledger.refund_b }
+    if existing != 0 {
+        if existing != r.amount { return .KeyConflict }
+        if mutation == Mutation.DoubleRefund {
+            // BUG: the retry moves money again even though the key was used.
+            ledger.refunded += r.amount
+            ledger.balance -= r.amount.to_i16()
+        }
+        return .Accepted { amount: existing }
+    }
+    if r.amount == 0 { return .InvalidAmount }
+    if r.amount.to_i16() > ledger.balance {
+        if mutation == Mutation.FalseSuccess { return .Accepted { amount: r.amount } }
+        return .ExceedsAvailable
+    }
+    if r.key == Key.A { ledger.refund_a = r.amount }
+    else { ledger.refund_b = r.amount }
+    ledger.refunded += r.amount
+    ledger.balance -= r.amount.to_i16()
+    .Accepted { amount: r.amount }
+}
+
+// Projection exposes the implementation's actual ledger totals, rather
+// than concealing an accounting bug by recomputing them from its receipts.
+pub fn project(ledger: Ledger) -> State {
+    State {
+        capture_a: ledger.capture_a, capture_b: ledger.capture_b,
+        refund_a: ledger.refund_a, refund_b: ledger.refund_b,
+        captured: ledger.captured, refunded: ledger.refunded,
+        outstanding: ledger.balance,
+    }
+}
+
+@derive(Copy)
+pub struct Processor {
+    pub ledger: Ledger,
+    pub mutation: Mutation,
+    pub last_reply: Reply,
+}
+
+pub fn processor(mutation: Mutation) -> Processor {
+    Processor { ledger: empty_ledger(), mutation, last_reply: .InvalidAmount }
+}
+
+impl verify.Sut<Ledger, Request> for Processor {
+    fn reset(mut sut: Self) {
+        sut.ledger = empty_ledger()
+        sut.last_reply = .InvalidAmount
+    }
+
+    fn apply(mut sut: Self, r: Request) fails { verify.Refused } {
+        // Every request is legal input; a business rejection is a Reply.
+        // Always overwrite last_reply, even when the ledger doesn't change.
+        sut.last_reply = process(mut sut.ledger, r, sut.mutation)
+    }
+
+    fn observe(sut: Self) -> Ledger { sut.ledger }
+}
+
+impl verify.Snapshot<Ledger> for Processor {
+    fn save(sut: Self) -> Ledger { sut.ledger }
+    fn restore(mut sut: Self, move snap: Ledger) {
+        sut.ledger = snap
+        sut.last_reply = .InvalidAmount
+    }
+}

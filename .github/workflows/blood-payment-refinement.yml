@@ -1,0 +1,26 @@
+name: blood-payment-refinement
+
+on:
+  push:
+    paths:
+      - 'blood-payment-refinement/**'
+      - '.github/workflows/blood-payment-refinement.yml'
+  pull_request:
+    paths:
+      - 'blood-payment-refinement/**'
+      - '.github/workflows/blood-payment-refinement.yml'
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Blood toolchain
+        run: |
+          curl -fsSL https://blood-lang.org/install.sh -o "$RUNNER_TEMP/install-blood.sh"
+          sh "$RUNNER_TEMP/install-blood.sh" --version 0.0.28
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Check, lint and prove specification and refinement
+        run: ./blood-payment-refinement/check.sh

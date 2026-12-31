@@ -1,0 +1,108 @@
+namespace blood_payment_refinement
+
+test "independent mathematical specification is safe" {
+    let spec = verify.spec<PaymentSpec, State, Request>(PaymentSpec {})
+    let report = spec.try_explore(.{ name: "payment-specification" })
+    let assert .Proved { stats: .Graph { states, edges, .. } } = report.verdict
+    assert states == 65
+    assert edges == 1300
+}
+
+test "implementation refines the specification including its replies" {
+    let spec = verify.spec<PaymentSpec, State, Request>(PaymentSpec {})
+    let space = spec.explore(.{ name: "payment-specification" })
+    let sut = processor(.None)
+    let report = spec.try_refine_out(
+        space, mut sut, .{ name: "processor" },
+        |ledger: Ledger| -> State { project(ledger) },
+        |s: State, r: Request, code: Processor| -> bool { code.last_reply == spec_reply(s, r) },
+    )
+    let assert .Proved { stats: .Graph { states, edges, .. } } = report
+    assert states == 65
+    assert edges == 1300
+}
+
+test "mutant: a retried refund moves money twice" {
+    let spec = verify.spec<PaymentSpec, State, Request>(PaymentSpec {})
+    let space = spec.explore(.{ name: "payment-specification" })
+    let sut = processor(.DoubleRefund)
+    let report = spec.try_refine_out(
+        space, mut sut, .{ name: "double-refund" },
+        |ledger: Ledger| -> State { project(ledger) },
+        |s: State, r: Request, code: Processor| -> bool { code.last_reply == spec_reply(s, r) },
+    )
+    let assert .Violated { id, witness: .Edge { steps, .. }, .. } = report
+    assert id.kind == verify.FailureKind.ConformDrift
+    assert steps.len() == 3
+    assert steps[0] == Request { kind: .Capture, key: .A, amount: 1 }
+    assert steps[1] == Request { kind: .Refund, key: .A, amount: 1 }
+    assert steps[2] == steps[1]
+}
+
+test "mutant: correct state but false success reply" {
+    let spec = verify.spec<PaymentSpec, State, Request>(PaymentSpec {})
+    let space = spec.explore(.{ name: "payment-specification" })
+    let sut = processor(.FalseSuccess)
+    let report = spec.try_refine(space, mut sut, .{ name: "state-only" },
+        |ledger: Ledger| -> State { project(ledger) })
+    let assert .Proved { .. } = report
+
+    let sut = processor(.FalseSuccess)
+    let report = spec.try_refine_out(
+        space, mut sut, .{ name: "false-success" },
+        |ledger: Ledger| -> State { project(ledger) },
+        |s: State, r: Request, code: Processor| -> bool { code.last_reply == spec_reply(s, r) },
+    )
+    let assert .Violated { id, witness: .Edge { steps, .. }, .. } = report
+    assert id.kind == verify.FailureKind.ConformOutput
+    assert steps.len() == 1
+}
+
+test "an incomplete model exploration cannot prove refinement" {
+    let spec = verify.spec<PaymentSpec, State, Request>(PaymentSpec {})
+    let bounded = spec.try_explore(.{ name: "bounded", max_depth: .Some(1) })
+    let assert .Bounded { .. } = bounded.verdict
+    let sut = processor(.None)
+    let report = spec.try_refine_out(
+        bounded.space, mut sut, .{ name: "incomplete" },
+        |ledger: Ledger| -> State { project(ledger) },
+        |s: State, r: Request, code: Processor| -> bool { code.last_reply == spec_reply(s, r) },
+    )
+    let assert .Unknown { reason: .IncompleteSpace, .. } = report
+}
+
+// Optional native demo; check.sh runs the full fail-closed VM test suite.
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let spec = verify.spec<PaymentSpec, State, Request>(PaymentSpec {})
+    let found = spec.try_explore(.{ name: "payment-specification" })
+    if found.verdict is .Proved { stats: .Graph { states, edges, .. } } {
+        std.sys.Stdio.write_out("Specification: Proved ($states states, $edges edges)\n")?
+    } else {
+        std.sys.Stdio.write_out("Specification: NOT PROVED\n")?
+        return ()
+    }
+
+    for mutation in [Mutation.None, Mutation.DoubleRefund, Mutation.FalseSuccess] {
+        let sut = processor(mutation)
+        let report = spec.try_refine_out(
+            found.space, mut sut, .{ name: "processor" },
+            |ledger: Ledger| -> State { project(ledger) },
+            |s: State, r: Request, code: Processor| -> bool { code.last_reply == spec_reply(s, r) },
+        )
+        let label = match mutation {
+            .None => "Correct processor",
+            .DoubleRefund => "Double refund",
+            .FalseSuccess => "False success",
+        }
+        if report is .Proved { stats: .Graph { states, edges, .. } } {
+            std.sys.Stdio.write_out("$label: Proved ($states states, $edges edges)\n")?
+        } else if report is .Violated { id, witness: .Edge { steps, .. }, .. } {
+            std.sys.Stdio.write_out("$label: ${id.text()}\n")?
+            for r in steps {
+                std.sys.Stdio.write_out("  ${verify.Named.action_name(PaymentSpec {}, r)}\n")?
+            }
+        } else {
+            std.sys.Stdio.write_out("$label: INCONCLUSIVE\n")?
+        }
+    }
+}
