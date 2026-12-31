@@ -8,6 +8,7 @@ Small, runnable proofs of concept of formal verification applied to real busines
 | [`rattle-securities-matching`](rattle-securities-matching) | [Rattle + AnTT](https://github.com/anthropics/rattle) | Two-slot price-time matching: independent business predicates, a mathematical model with proof terms, and Rattle contracts. [Walkthrough](rattle-securities-matching/TUTORIAL.md). Full Rattle proof gate not yet confirmed. |
 | [`blood-payment-protocol`](blood-payment-protocol) | [Blood](https://blood-lang.org/) | Payment retries: exhaustive state exploration proves no double debit in the stable-key model; a re-keying bug yields a shortest counterexample. [Walkthrough](blood-payment-protocol/TUTORIAL.md). |
 | [`blood-payment-refinement`](blood-payment-refinement) | [Blood](https://blood-lang.org/) | Payment capture and refund (Part 2): independent accounting specification, exhaustive state-and-response refinement, and two caught defects. [Walkthrough](blood-payment-refinement/TUTORIAL.md). |
+| [`pdd-insurance-claims`](pdd-insurance-claims) | [TypeScript + PDD Kit](https://github.com/githubnext/pdd-kit) | An insurer reimburses the exact whole-cent amount after excess, 80% co-insurance and the remaining annual limit. LemmaScript/Lean contract proof and PDD Kit trust audit. [Walkthrough](pdd-insurance-claims/TUTORIAL.md). |
 
 ## Adding an example
 

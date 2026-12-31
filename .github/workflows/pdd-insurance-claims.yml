@@ -1,0 +1,31 @@
+name: pdd-insurance-claims
+
+on:
+  push:
+    paths:
+      - 'pdd-insurance-claims/**'
+      - '.github/pdd-kit/**'
+      - '.github/workflows/pdd-insurance-claims.yml'
+  pull_request:
+    paths:
+      - 'pdd-insurance-claims/**'
+      - '.github/pdd-kit/**'
+      - '.github/workflows/pdd-insurance-claims.yml'
+  workflow_dispatch:
+
+jobs:
+  prove:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+      - name: Install pinned PDD Kit without agent integrations
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/0.0.20/scripts/install.sh -o "$RUNNER_TEMP/install-pdd-kit.sh"
+          bash "$RUNNER_TEMP/install-pdd-kit.sh" --version 0.0.20 --minimal
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: TypeScript tests, Lean proof, and PDD Kit trust gate
+        run: ./pdd-insurance-claims/check.sh
