@@ -1,0 +1,26 @@
+name: blood-payment-protocol
+
+on:
+  push:
+    paths:
+      - 'blood-payment-protocol/**'
+      - '.github/workflows/blood-payment-protocol.yml'
+  pull_request:
+    paths:
+      - 'blood-payment-protocol/**'
+      - '.github/workflows/blood-payment-protocol.yml'
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Blood toolchain
+        run: |
+          curl -fsSL https://blood-lang.org/install.sh -o "$RUNNER_TEMP/install-blood.sh"
+          sh "$RUNNER_TEMP/install-blood.sh" --version 0.0.28
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Check, lint and exhaustively verify the protocol
+        run: ./blood-payment-protocol/check.sh

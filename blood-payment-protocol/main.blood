@@ -1,0 +1,185 @@
+namespace blood_payment_protocol
+
+// One logical payment, one provider, and one request/reply in flight.
+// The same transition function is used by the tests, model checker and demo.
+@derive(Copy, Eq, Ord, Hash)
+pub enum Phase { Ready, RequestInFlight, ReplyInFlight, Complete }
+
+@derive(Copy, Eq, Ord, Hash)
+pub enum Action { Send, DropRequest, Capture, DropReply, DeliverReply }
+
+@derive(Copy, Eq, Ord, Hash)
+pub struct State {
+    pub phase: Phase,
+    pub key_b: bool,     // false = stable key A; true = a different key B
+    pub seen_a: bool,    // durable provider idempotency record for A
+    pub seen_b: bool,    // durable provider idempotency record for B
+    pub debits: u8,     // number of actual captures, not number of API calls
+}
+
+pub fn initial() -> State {
+    State { phase: .Ready, key_b: false, seen_a: false, seen_b: false, debits: 0 }
+}
+
+// The mutation deliberately changes the key on timeouts, rather than
+// preserving the original logical payment's key.
+pub fn transition(s: State, a: Action, rekey_on_timeout: bool) -> Option<State> {
+    let next = s
+    match a {
+        .Send => {
+            if s.phase != Phase.Ready { return .None }
+            next.phase = .RequestInFlight
+        },
+        .DropRequest => {
+            if s.phase != Phase.RequestInFlight { return .None }
+            next.phase = .Ready
+            if rekey_on_timeout { next.key_b = true }
+        },
+        .Capture => {
+            if s.phase != Phase.RequestInFlight { return .None }
+            // Deduplication and debit are one atomic provider-side transition.
+            if s.key_b {
+                if !s.seen_b {
+                    next.debits += 1
+                    next.seen_b = true
+                }
+            } else {
+                if !s.seen_a {
+                    next.debits += 1
+                    next.seen_a = true
+                }
+            }
+            // A duplicate request also gets a successful reply.
+            next.phase = .ReplyInFlight
+        },
+        .DropReply => {
+            if s.phase != Phase.ReplyInFlight { return .None }
+            next.phase = .Ready
+            if rekey_on_timeout { next.key_b = true }
+        },
+        .DeliverReply => {
+            if s.phase != Phase.ReplyInFlight { return .None }
+            next.phase = .Complete
+        },
+    }
+    .Some(next)
+}
+
+@derive(Copy)
+pub struct Payment { pub rekey_on_timeout: bool }
+
+impl verify.Model<State, Action> for Payment {
+    fn init(_m: Self, mut out: Vec<State>) {
+        out.push(initial())
+    }
+
+    // Explicitly enumerate every environment/application action legal in a state.
+    fn actions(_m: Self, s: State, mut out: Vec<Action>) {
+        match s.phase {
+            .Ready => out.push(.Send),
+            .RequestInFlight => {
+                out.push(.DropRequest)
+                out.push(.Capture)
+            },
+            .ReplyInFlight => {
+                out.push(.DropReply)
+                out.push(.DeliverReply)
+            },
+            .Complete => {}, // successful terminal state, not a deadlock
+        }
+    }
+
+    fn step(m: Self, s: State, a: Action) -> Option<State> {
+        transition(s, a, m.rekey_on_timeout)
+    }
+
+    fn check(_m: Self, s: State, mut broken: Vec<verify.FailureId>) {
+        // Safety requirement: one logical payment cannot debit twice.
+        if s.debits > 1 {
+            broken.push(verify.FailureId.invariant("payment", .Custom("double-debit")))
+        }
+        // No false success: an acknowledged payment must have been captured.
+        if s.phase == Phase.Complete && s.debits != 1 {
+            broken.push(verify.FailureId.invariant("payment", .Custom("false-success")))
+        }
+        // The durable key records and actual capture count agree.
+        let records: u8 = (if s.seen_a { 1u8 } else { 0u8 }) + (if s.seen_b { 1u8 } else { 0u8 })
+        if records != s.debits {
+            broken.push(verify.FailureId.invariant("payment", .Custom("record-drift")))
+        }
+    }
+}
+
+impl verify.Named<Action> for Payment {
+    fn action_name(_m: Self, a: Action) -> str {
+        match a {
+            .Send => "Send",
+            .DropRequest => "DropRequest",
+            .Capture => "Capture",
+            .DropReply => "DropReply",
+            .DeliverReply => "DeliverReply",
+        }
+    }
+}
+
+test "stable key: every reachable state is safe" {
+    let spec = verify.spec<Payment, State, Action>(Payment { rekey_on_timeout: false })
+    let report = spec.try_explore(.{ name: "stable-key" })
+    let assert .Proved { stats: .Graph { states, edges, .. } } = report.verdict
+    assert states == 6
+    assert edges == 8
+}
+
+test "mutation: generating a new key on retry causes a double debit" {
+    let spec = verify.spec<Payment, State, Action>(Payment { rekey_on_timeout: true })
+    let report = spec.try_explore(.{ name: "rekey-on-timeout" })
+    let assert .Violated { id, witness: .Trace { steps, .. }, .. } = report.verdict
+    assert id == verify.FailureId.in_suite("rekey-on-timeout", "payment", .Custom("double-debit"))
+    assert steps.len() == 5
+    assert steps[0] == Action.Send
+    assert steps[1] == Action.Capture
+    assert steps[2] == Action.DropReply
+    assert steps[3] == Action.Send
+    assert steps[4] == Action.Capture
+}
+
+test "lost acknowledgement can be retried and completed" {
+    let s = initial()
+    for a in [Action.Send, Action.Capture, Action.DropReply, Action.Send, Action.Capture, Action.DeliverReply] {
+        let assert .Some(next) = transition(s, a, false)
+        s = next
+    }
+    assert s.phase == Phase.Complete
+    assert s.debits == 1
+    assert s.seen_a && !s.seen_b
+}
+
+test "truncating the state graph is not a proof" {
+    let spec = verify.spec<Payment, State, Action>(Payment { rekey_on_timeout: false })
+    let report = spec.try_explore(.{ name: "truncated", max_depth: .Some(1) })
+    let assert .Bounded { reason: .MaxDepth, .. } = report.verdict
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let fixed = Payment { rekey_on_timeout: false }
+    let buggy = Payment { rekey_on_timeout: true }
+    let good = verify.spec<Payment, State, Action>(fixed).try_explore(.{ name: "stable-key" })
+    if good.verdict is .Proved { stats: .Graph { states, edges, .. } } {
+        std.sys.Stdio.write_out("Stable key: Proved ($states reachable states, $edges edges)\n")?
+    } else {
+        std.sys.Stdio.write_out("Stable key: NOT PROVED\n")?
+    }
+    let bad = verify.spec<Payment, State, Action>(buggy).try_explore(.{ name: "rekey-on-timeout" })
+    if bad.verdict is .Violated { id, witness: .Trace { steps, .. }, .. } {
+        std.sys.Stdio.write_out("New key on retry: ${id.text()}\n")?
+        let s = initial()
+        for a in steps {
+            if transition(s, a, true) is .Some(next) {
+                s = next
+                std.sys.Stdio.write_out("  ${verify.Named.action_name(buggy, a)}: debits=${s.debits}, key_b=${s.key_b}\n")?
+            }
+        }
+    } else {
+        std.sys.Stdio.write_out("Mutation: NOT CAUGHT\n")?
+    }
+}
